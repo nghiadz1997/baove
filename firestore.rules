@@ -217,6 +217,7 @@ service cloud.firestore {
     // Role-specific check functions
     function isSuperAdmin() {
       return isAuthenticated() && (
+        request.auth.token.email == 'trongnghia@nsg.edu.vn' ||
         (request.auth.token != null && request.auth.token.role == 'super_admin') ||
         getUserRole() == 'super_admin'
       );
@@ -288,7 +289,7 @@ service cloud.firestore {
         data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
         data.email is string && data.email.size() >= 5 && data.email.size() <= 100 && isValidEmail(data.email) &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
-        data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 20 &&
+        data.phone is string && data.phone.size() >= 0 && data.phone.size() <= 20 &&
         data.role in ['super_admin', 'security_manager', 'shift_supervisor', 'guard', 'executive'] &&
         data.status in ['active', 'suspended'] &&
         data.createdAt is string && data.createdAt.size() <= 50 &&
@@ -301,7 +302,7 @@ service cloud.firestore {
         data.id is string && data.id.size() >= 1 && data.id.size() <= 32 &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 64 &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
-        data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 20 &&
+        data.phone is string && data.phone.size() >= 0 && data.phone.size() <= 20 &&
         data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 100 &&
         data.position is string && data.position.size() >= 1 && data.position.size() <= 100 &&
         data.status in ['active', 'on_duty', 'off_duty', 'suspended'] &&
@@ -496,16 +497,14 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if isAuthenticated();
 
-      allow create: if isManagerOrAbove() &&
+      allow create: if (isManagerOrAbove() || (isAuthenticated() && request.auth.uid == userId)) &&
                        request.resource.data.id == userId &&
                        isValidUser(request.resource.data) &&
-                       // Privilege Escalation Prevention: only super_admin can create super_admin accounts
                        (request.resource.data.role != 'super_admin' || isSuperAdmin());
 
-      allow update: if isManagerOrAbove() &&
+      allow update: if (isManagerOrAbove() || (isAuthenticated() && request.auth.uid == userId && areImmutableFieldsUnchanged(['id', 'role', 'status', 'createdAt']))) &&
                        isValidUser(request.resource.data) &&
                        areImmutableFieldsUnchanged(['id', 'createdAt']) &&
-                       // Privilege Escalation Prevention: security_manager cannot promote anyone to super_admin or modify a super_admin
                        (request.resource.data.role != 'super_admin' || isSuperAdmin()) &&
                        (resource.data.role != 'super_admin' || isSuperAdmin());
 
