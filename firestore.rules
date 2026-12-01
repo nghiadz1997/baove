@@ -1,0 +1,693 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: users
+// Document ID: {userId} (matches Firebase Auth UID or system user ID)
+// Fields:
+//   - id: string (required, 1-64 chars) - Unique identifier matching document ID
+//   - email: string (required, valid email, 5-100 chars) - Corporate email
+//   - fullName: string (required, 1-100 chars) - Full name of the user
+//   - phone: string (required, 1-20 chars) - Contact telephone number
+//   - role: string (required, enum: super_admin, security_manager, shift_supervisor, guard, executive)
+//   - avatarUrl: string (optional, valid URL, <= 500 chars)
+//   - status: string (required, enum: active, suspended)
+//   - createdAt: string (required, ISO 8601 string, <= 50 chars, immutable)
+//
+// Collection: guards
+// Document ID: {guardId} (e.g. BV-001)
+// Fields:
+//   - id: string (required, 1-32 chars) - Guard employee badge ID (e.g. BV-001)
+//   - userId: string (required, 1-64 chars, immutable) - Link to users collection
+//   - fullName: string (required, 1-100 chars) - Guard name
+//   - phone: string (required, 1-20 chars) - Phone number
+//   - avatarUrl: string (optional, valid URL, <= 500 chars)
+//   - unit: string (required, 1-100 chars) - Unit / Team name
+//   - position: string (required, 1-100 chars) - Assigned rank / post
+//   - status: string (required, enum: active, on_duty, off_duty, suspended)
+//   - metrics: map (required) - Contains totalCompleted (num >= 0), totalLate (num >= 0), totalMissed (num >= 0)
+//   - activeShiftId: string (optional, 1-64 chars)
+//
+// Collection: shifts
+// Document ID: {shiftId}
+// Fields:
+//   - id: string (required, 1-64 chars) - Shift identifier
+//   - name: string (required, 1-100 chars) - Display name of the shift
+//   - type: string (required, enum: morning, afternoon, night, special)
+//   - startTime: string (required, 1-10 chars) - Format "HH:mm"
+//   - endTime: string (required, 1-10 chars) - Format "HH:mm"
+//   - routeIds: list of strings (required, <= 50 items)
+//   - status: string (required, enum: active, inactive)
+//
+// Collection: shiftAssignments
+// Document ID: {assignmentId}
+// Fields:
+//   - id: string (required, 1-64 chars)
+//   - shiftId: string (required, 1-64 chars, immutable)
+//   - shiftName: string (required, 1-100 chars)
+//   - date: string (required, 8-20 chars, YYYY-MM-DD, immutable)
+//   - guardIds: list of strings (required, <= 50 items)
+//   - guardNames: list of strings (required, <= 50 items)
+//   - supervisorId: string (required, 1-64 chars)
+//   - supervisorName: string (required, 1-100 chars)
+//   - status: string (required, enum: scheduled, in_progress, completed, handed_over)
+//   - checkInTime: string (optional, <= 40 chars)
+//   - checkOutTime: string (optional, <= 40 chars)
+//   - handoverNotes: string (optional, <= 1000 chars)
+//   - approvedException: map (optional)
+//
+// Collection: patrolRoutes
+// Document ID: {routeId}
+// Fields:
+//   - id: string (required, 1-64 chars)
+//   - name: string (required, 1-100 chars)
+//   - description: string (optional, <= 500 chars)
+//   - pointIds: list of strings (required, <= 100 items)
+//   - estimatedDurationMinutes: number (required, 0 - 1440)
+//   - allowFlexibleOrder: bool (required)
+//
+// Collection: patrolSchedules
+// Document ID: {scheduleId}
+// Fields:
+//   - id: string (required, 1-64 chars)
+//   - shiftId: string (required, 1-64 chars)
+//   - routeId: string (required, 1-64 chars)
+//   - timeSlot: string (required, 1-50 chars)
+//   - earlyLateToleranceMinutes: number (required, 0 - 120)
+//
+// Collection: patrolPoints
+// Document ID: {pointId}
+// Fields:
+//   - id: string (required, 1-64 chars)
+//   - name: string (required, 1-100 chars)
+//   - description: string (optional, <= 500 chars)
+//   - area: string (required, 1-100 chars)
+//   - floor: string (optional, <= 50 chars)
+//   - latitude: number (required, -90 to 90)
+//   - longitude: number (required, -180 to 180)
+//   - allowedRadiusMeters: number (required, 1 to 1000)
+//   - maxGpsAccuracyMeters: number (required, 1 to 500)
+//   - qrSecretToken: string (required, 1-128 chars)
+//   - checklistType: string (required, enum: gate, door, parking, hallway, equipment, fire_safety)
+//   - customChecklist: list of maps (optional, <= 30 items)
+//   - status: string (required, enum: active, locked)
+//   - lastScannedAt: string (optional, <= 40 chars)
+//   - lastScannedBy: string (optional, <= 100 chars)
+//
+// Collection: patrolLogs (IMMUTABLE LOGS)
+// Document ID: {logId}
+// Fields:
+//   - id: string (required, 1-64 chars)
+//   - eventId: string (required, 1-64 chars)
+//   - sessionId: string (optional, <= 64 chars)
+//   - pointId: string (required, 1-64 chars)
+//   - pointName: string (required, 1-100 chars)
+//   - area: string (required, 1-100 chars)
+//   - guardId: string (required, 1-64 chars)
+//   - guardName: string (required, 1-100 chars)
+//   - shiftAssignmentId: string (optional, <= 64 chars)
+//   - shiftName: string (optional, <= 100 chars)
+//   - serverTimestamp: string (required, <= 50 chars)
+//   - clientTimestamp: string (required, <= 50 chars)
+//   - clientCoordinates: map (required, latitude, longitude, accuracy)
+//   - targetCoordinates: map (required, latitude, longitude)
+//   - distanceMeters: number (required, -1 to 100000)
+//   - verificationStatus: string (required, enum: verified, rejected_distance, rejected_accuracy, rejected_no_shift, rejected_schedule, rejected_route, rejected_invalid_qr, rejected_replay)
+//   - rejectionReason: string (optional, <= 500 chars)
+//   - checklistResults: list of maps (required, <= 30 items)
+//   - overallStatus: string (required, enum: normal, abnormal)
+//   - notes: string (optional, <= 1000 chars)
+//   - photoUrls: list of strings (optional, <= 10 items)
+//   - hasIncidentCreated: bool (optional)
+//   - incidentId: string (optional, <= 64 chars)
+//
+// Collection: incidents
+// Document ID: {incidentId}
+// Fields:
+//   - id: string (required, 1-64 chars)
+//   - title: string (required, 1-150 chars)
+//   - description: string (required, 1-2000 chars)
+//   - pointId: string (required, 1-64 chars)
+//   - pointName: string (required, 1-100 chars)
+//   - area: string (required, 1-100 chars)
+//   - guardId: string (required, 1-64 chars, immutable)
+//   - guardName: string (required, 1-100 chars)
+//   - severity: string (required, enum: low, medium, high, critical)
+//   - status: string (required, enum: open, investigating, resolved, closed)
+//   - photoUrls: list of strings (required, <= 10 items)
+//   - assignedTo: string (optional, <= 64 chars)
+//   - assignedToName: string (optional, <= 100 chars)
+//   - resolutionNotes: string (optional, <= 2000 chars)
+//   - createdAt: string (required, <= 50 chars, immutable)
+//   - updatedAt: string (required, <= 50 chars)
+//
+// Collection: alerts
+// Document ID: {alertId}
+// Fields:
+//   - id: string (required, 1-64 chars)
+//   - type: string (required, enum: point_overdue, unclaimed_shift, route_incomplete, invalid_location, emergency_incident, gps_degraded)
+//   - title: string (required, 1-150 chars)
+//   - message: string (required, 1-1000 chars)
+//   - severity: string (required, enum: info, warning, critical)
+//   - referenceId: string (optional, <= 64 chars)
+//   - referenceType: string (optional, enum: point, shift, incident, guard)
+//   - acknowledged: bool (required)
+//   - acknowledgedBy: string (optional, <= 100 chars)
+//   - acknowledgedAt: string (optional, <= 50 chars)
+//   - createdAt: string (required, <= 50 chars, immutable)
+//
+// Collection: auditLogs (IMMUTABLE LOGS)
+// Document ID: {auditId}
+// Fields:
+//   - id: string (required, 1-64 chars)
+//   - actorId: string (required, 1-64 chars)
+//   - actorName: string (required, 1-100 chars)
+//   - actorRole: string (required, enum: super_admin, security_manager, shift_supervisor, guard, executive)
+//   - action: string (required, 1-100 chars)
+//   - resource: string (required, 1-100 chars)
+//   - details: string (required, 1-1000 chars)
+//   - ipAddress: string (optional, <= 50 chars)
+//   - timestamp: string (required, <= 50 chars)
+//
+// Collection: systemSettings
+// Document ID: {settingId} (e.g. "default")
+// Fields:
+//   - campusName: string (required, 1-150 chars)
+//   - address: string (required, 1-250 chars)
+//   - defaultAllowedRadiusMeters: number (required, 1 to 1000)
+//   - defaultMaxAccuracyMeters: number (required, 1 to 500)
+//   - defaultScheduleToleranceMinutes: number (required, 0 to 120)
+//   - antiReplayCooldownMinutes: number (required, 0 to 60)
+//   - enableDynamicQr: bool (required)
+//   - requireIncidentPhoto: bool (required)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Global & Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user's profile document exists
+    function hasUserDoc() {
+      return isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    // Safely retrieve the user profile data
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // Safely retrieve the user role from Firestore users collection
+    function getUserRole() {
+      return hasUserDoc() && ('role' in getUserData()) ? getUserData().role : null;
+    }
+
+    // Role-specific check functions
+    function isSuperAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token != null && request.auth.token.role == 'super_admin') ||
+        getUserRole() == 'super_admin'
+      );
+    }
+
+    function isSecurityManager() {
+      return isAuthenticated() && getUserRole() == 'security_manager';
+    }
+
+    function isShiftSupervisor() {
+      return isAuthenticated() && getUserRole() == 'shift_supervisor';
+    }
+
+    function isGuard() {
+      return isAuthenticated() && getUserRole() == 'guard';
+    }
+
+    function isExecutive() {
+      return isAuthenticated() && getUserRole() == 'executive';
+    }
+
+    // Role hierarchy groupings
+    function isManagerOrAbove() {
+      return isSuperAdmin() || isSecurityManager();
+    }
+
+    function isSupervisorOrAbove() {
+      return isManagerOrAbove() || isShiftSupervisor();
+    }
+
+    // String format validations
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches('^https?://.*') || url.matches('^gs://.*'));
+    }
+
+    // Generic optional field validations
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalUrl(field) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         isValidUrl(request.resource.data[field]) &&
+         request.resource.data[field].size() <= 500);
+    }
+
+    // Immutable fields change detection
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validator Functions (Validator Function Pattern)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['id', 'email', 'fullName', 'phone', 'role', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'email', 'fullName', 'phone', 'role', 'status', 'createdAt', 'avatarUrl']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 100 && isValidEmail(data.email) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 20 &&
+        data.role in ['super_admin', 'security_manager', 'shift_supervisor', 'guard', 'executive'] &&
+        data.status in ['active', 'suspended'] &&
+        data.createdAt is string && data.createdAt.size() <= 50 &&
+        isValidOptionalUrl('avatarUrl');
+    }
+
+    function isValidGuard(data) {
+      return data.keys().hasAll(['id', 'userId', 'fullName', 'phone', 'unit', 'position', 'status', 'metrics']) &&
+        data.keys().hasOnly(['id', 'userId', 'fullName', 'phone', 'unit', 'position', 'status', 'metrics', 'avatarUrl', 'activeShiftId']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 32 &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 64 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 20 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 100 &&
+        data.position is string && data.position.size() >= 1 && data.position.size() <= 100 &&
+        data.status in ['active', 'on_duty', 'off_duty', 'suspended'] &&
+        data.metrics is map &&
+        data.metrics.keys().hasAll(['totalCompleted', 'totalLate', 'totalMissed']) &&
+        data.metrics.totalCompleted is number && data.metrics.totalCompleted >= 0 &&
+        data.metrics.totalLate is number && data.metrics.totalLate >= 0 &&
+        data.metrics.totalMissed is number && data.metrics.totalMissed >= 0 &&
+        isValidOptionalUrl('avatarUrl') &&
+        isValidOptionalString('activeShiftId', 1, 64);
+    }
+
+    function isValidShift(data) {
+      return data.keys().hasAll(['id', 'name', 'type', 'startTime', 'endTime', 'routeIds', 'status']) &&
+        data.keys().hasOnly(['id', 'name', 'type', 'startTime', 'endTime', 'routeIds', 'status', 'isOvernight', 'durationHours', 'requiredGuards', 'facilityIds', 'isDefault']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.type in ['morning', 'afternoon', 'night', 'day_shift', 'night_shift', 'shift_24h', 'kip_1', 'kip_2', 'reinforcement', 'special'] &&
+        data.startTime is string && data.startTime.size() >= 1 && data.startTime.size() <= 10 &&
+        data.endTime is string && data.endTime.size() >= 1 && data.endTime.size() <= 10 &&
+        data.routeIds is list && data.routeIds.size() <= 50 &&
+        data.status in ['active', 'inactive'];
+    }
+
+    function isValidShiftAssignment(data) {
+      return data.keys().hasAll(['id', 'shiftId', 'shiftName', 'date', 'guardIds', 'guardNames', 'supervisorId', 'supervisorName', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'shiftId', 'shiftName', 'date', 'guardIds', 'guardNames', 'supervisorId', 'supervisorName', 'status',
+          'checkInTime', 'checkOutTime', 'handoverNotes', 'approvedException',
+          'facilityId', 'facilityName', 'endDate', 'startTime', 'endTime', 'isOvernight', 'requiredGuards',
+          'nextGuardIds', 'nextGuardNames', 'isConfirmed', 'isModifiedFromBase', 'baseScheduleId',
+          'scheduleCategory', 'rotationCycleId',
+          'checkInMethod', 'handover', 'changeHistory'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.shiftId is string && data.shiftId.size() >= 1 && data.shiftId.size() <= 64 &&
+        data.shiftName is string && data.shiftName.size() >= 1 && data.shiftName.size() <= 150 &&
+        data.date is string && data.date.size() >= 8 && data.date.size() <= 20 &&
+        data.guardIds is list && data.guardIds.size() <= 50 &&
+        data.guardNames is list && data.guardNames.size() <= 50 &&
+        data.supervisorId is string && data.supervisorId.size() >= 1 && data.supervisorId.size() <= 64 &&
+        data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 100 &&
+        data.status in ['scheduled', 'in_progress', 'completed', 'handed_over'] &&
+        isValidOptionalString('checkInTime', 1, 40) &&
+        isValidOptionalString('checkOutTime', 1, 40) &&
+        isValidOptionalString('handoverNotes', 0, 1000) &&
+        (!('approvedException' in data) || data.approvedException is map);
+    }
+
+    function isValidPatrolRoute(data) {
+      return data.keys().hasAll(['id', 'name', 'pointIds', 'estimatedDurationMinutes', 'allowFlexibleOrder']) &&
+        data.keys().hasOnly(['id', 'name', 'pointIds', 'estimatedDurationMinutes', 'allowFlexibleOrder', 'description']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.pointIds is list && data.pointIds.size() <= 100 &&
+        data.estimatedDurationMinutes is number && data.estimatedDurationMinutes >= 0 && data.estimatedDurationMinutes <= 1440 &&
+        data.allowFlexibleOrder is bool &&
+        isValidOptionalString('description', 0, 500);
+    }
+
+    function isValidPatrolSchedule(data) {
+      return data.keys().hasAll(['id', 'shiftId', 'routeId', 'timeSlot', 'earlyLateToleranceMinutes']) &&
+        data.keys().hasOnly(['id', 'shiftId', 'routeId', 'timeSlot', 'earlyLateToleranceMinutes']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.shiftId is string && data.shiftId.size() >= 1 && data.shiftId.size() <= 64 &&
+        data.routeId is string && data.routeId.size() >= 1 && data.routeId.size() <= 64 &&
+        data.timeSlot is string && data.timeSlot.size() >= 1 && data.timeSlot.size() <= 50 &&
+        data.earlyLateToleranceMinutes is number && data.earlyLateToleranceMinutes >= 0 && data.earlyLateToleranceMinutes <= 120;
+    }
+
+    function isValidPatrolPoint(data) {
+      return data.keys().hasAll(['id', 'name', 'area', 'latitude', 'longitude', 'allowedRadiusMeters', 'maxGpsAccuracyMeters', 'qrSecretToken', 'checklistType', 'status']) &&
+        data.keys().hasOnly(['id', 'name', 'area', 'latitude', 'longitude', 'allowedRadiusMeters', 'maxGpsAccuracyMeters', 'qrSecretToken', 'checklistType', 'status', 'description', 'floor', 'customChecklist', 'lastScannedAt', 'lastScannedBy']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.area is string && data.area.size() >= 1 && data.area.size() <= 100 &&
+        data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+        data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+        data.allowedRadiusMeters is number && data.allowedRadiusMeters >= 1 && data.allowedRadiusMeters <= 1000 &&
+        data.maxGpsAccuracyMeters is number && data.maxGpsAccuracyMeters >= 1 && data.maxGpsAccuracyMeters <= 500 &&
+        data.qrSecretToken is string && data.qrSecretToken.size() >= 1 && data.qrSecretToken.size() <= 128 &&
+        data.checklistType in ['gate', 'door', 'parking', 'hallway', 'equipment', 'fire_safety'] &&
+        data.status in ['active', 'locked'] &&
+        isValidOptionalString('description', 0, 500) &&
+        isValidOptionalString('floor', 0, 50) &&
+        (!('customChecklist' in data) || (data.customChecklist is list && data.customChecklist.size() <= 30)) &&
+        isValidOptionalString('lastScannedAt', 1, 40) &&
+        isValidOptionalString('lastScannedBy', 1, 100);
+    }
+
+    function isValidPatrolLog(data) {
+      return data.keys().hasAll(['id', 'eventId', 'pointId', 'pointName', 'area', 'guardId', 'guardName', 'serverTimestamp', 'clientTimestamp', 'clientCoordinates', 'targetCoordinates', 'distanceMeters', 'verificationStatus', 'checklistResults', 'overallStatus']) &&
+        data.keys().hasOnly(['id', 'eventId', 'pointId', 'pointName', 'area', 'guardId', 'guardName', 'serverTimestamp', 'clientTimestamp', 'clientCoordinates', 'targetCoordinates', 'distanceMeters', 'verificationStatus', 'checklistResults', 'overallStatus', 'sessionId', 'shiftAssignmentId', 'shiftName', 'rejectionReason', 'notes', 'photoUrls', 'hasIncidentCreated', 'incidentId']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.eventId is string && data.eventId.size() >= 1 && data.eventId.size() <= 64 &&
+        data.pointId is string && data.pointId.size() >= 1 && data.pointId.size() <= 64 &&
+        data.pointName is string && data.pointName.size() >= 1 && data.pointName.size() <= 100 &&
+        data.area is string && data.area.size() >= 1 && data.area.size() <= 100 &&
+        data.guardId is string && data.guardId.size() >= 1 && data.guardId.size() <= 64 &&
+        data.guardName is string && data.guardName.size() >= 1 && data.guardName.size() <= 100 &&
+        data.serverTimestamp is string && data.serverTimestamp.size() <= 50 &&
+        data.clientTimestamp is string && data.clientTimestamp.size() <= 50 &&
+        data.clientCoordinates is map &&
+        data.clientCoordinates.keys().hasAll(['latitude', 'longitude', 'accuracy']) &&
+        data.clientCoordinates.latitude is number && data.clientCoordinates.longitude is number && data.clientCoordinates.accuracy is number &&
+        data.targetCoordinates is map &&
+        data.targetCoordinates.keys().hasAll(['latitude', 'longitude']) &&
+        data.targetCoordinates.latitude is number && data.targetCoordinates.longitude is number &&
+        data.distanceMeters is number && data.distanceMeters >= -1 && data.distanceMeters <= 100000 &&
+        data.verificationStatus in ['verified', 'rejected_distance', 'rejected_accuracy', 'rejected_no_shift', 'rejected_schedule', 'rejected_route', 'rejected_invalid_qr', 'rejected_replay'] &&
+        data.checklistResults is list && data.checklistResults.size() <= 30 &&
+        data.overallStatus in ['normal', 'abnormal'] &&
+        isValidOptionalString('sessionId', 1, 64) &&
+        isValidOptionalString('shiftAssignmentId', 1, 64) &&
+        isValidOptionalString('shiftName', 1, 100) &&
+        isValidOptionalString('rejectionReason', 0, 500) &&
+        isValidOptionalString('notes', 0, 1000) &&
+        (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 10)) &&
+        (!('hasIncidentCreated' in data) || data.hasIncidentCreated is bool) &&
+        isValidOptionalString('incidentId', 1, 64);
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'pointId', 'pointName', 'area', 'guardId', 'guardName', 'severity', 'status', 'photoUrls', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'description', 'pointId', 'pointName', 'area', 'guardId', 'guardName', 'severity', 'status', 'photoUrls', 'createdAt', 'updatedAt', 'assignedTo', 'assignedToName', 'resolutionNotes']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 2000 &&
+        data.pointId is string && data.pointId.size() >= 1 && data.pointId.size() <= 64 &&
+        data.pointName is string && data.pointName.size() >= 1 && data.pointName.size() <= 100 &&
+        data.area is string && data.area.size() >= 1 && data.area.size() <= 100 &&
+        data.guardId is string && data.guardId.size() >= 1 && data.guardId.size() <= 64 &&
+        data.guardName is string && data.guardName.size() >= 1 && data.guardName.size() <= 100 &&
+        data.severity in ['low', 'medium', 'high', 'critical'] &&
+        data.status in ['open', 'investigating', 'resolved', 'closed'] &&
+        data.photoUrls is list && data.photoUrls.size() <= 10 &&
+        data.createdAt is string && data.createdAt.size() <= 50 &&
+        data.updatedAt is string && data.updatedAt.size() <= 50 &&
+        isValidOptionalString('assignedTo', 1, 64) &&
+        isValidOptionalString('assignedToName', 1, 100) &&
+        isValidOptionalString('resolutionNotes', 0, 2000);
+    }
+
+    function isValidAlert(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'message', 'severity', 'acknowledged', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'type', 'title', 'message', 'severity', 'acknowledged', 'createdAt', 'referenceId', 'referenceType', 'acknowledgedBy', 'acknowledgedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.type in ['point_overdue', 'unclaimed_shift', 'route_incomplete', 'invalid_location', 'emergency_incident', 'gps_degraded'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
+        data.severity in ['info', 'warning', 'critical'] &&
+        data.acknowledged is bool &&
+        data.createdAt is string && data.createdAt.size() <= 50 &&
+        isValidOptionalString('referenceId', 1, 64) &&
+        (!('referenceType' in data) || data.referenceType in ['point', 'shift', 'incident', 'guard']) &&
+        isValidOptionalString('acknowledgedBy', 1, 100) &&
+        isValidOptionalString('acknowledgedAt', 1, 50);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorId', 'actorName', 'actorRole', 'action', 'resource', 'details', 'timestamp']) &&
+        data.keys().hasOnly(['id', 'actorId', 'actorName', 'actorRole', 'action', 'resource', 'details', 'timestamp', 'ipAddress']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 64 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        data.actorRole in ['super_admin', 'security_manager', 'shift_supervisor', 'guard', 'executive'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 100 &&
+        data.resource is string && data.resource.size() >= 1 && data.resource.size() <= 100 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 1000 &&
+        data.timestamp is string && data.timestamp.size() <= 50 &&
+        isValidOptionalString('ipAddress', 1, 50);
+    }
+
+    function isValidSystemSettings(data) {
+      return data.keys().hasAll(['campusName', 'address', 'defaultAllowedRadiusMeters', 'defaultMaxAccuracyMeters', 'defaultScheduleToleranceMinutes', 'antiReplayCooldownMinutes', 'enableDynamicQr', 'requireIncidentPhoto']) &&
+        data.keys().hasOnly(['campusName', 'address', 'defaultAllowedRadiusMeters', 'defaultMaxAccuracyMeters', 'defaultScheduleToleranceMinutes', 'antiReplayCooldownMinutes', 'enableDynamicQr', 'requireIncidentPhoto']) &&
+        data.campusName is string && data.campusName.size() >= 1 && data.campusName.size() <= 150 &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 250 &&
+        data.defaultAllowedRadiusMeters is number && data.defaultAllowedRadiusMeters >= 1 && data.defaultAllowedRadiusMeters <= 1000 &&
+        data.defaultMaxAccuracyMeters is number && data.defaultMaxAccuracyMeters >= 1 && data.defaultMaxAccuracyMeters <= 500 &&
+        data.defaultScheduleToleranceMinutes is number && data.defaultScheduleToleranceMinutes >= 0 && data.defaultScheduleToleranceMinutes <= 120 &&
+        data.antiReplayCooldownMinutes is number && data.antiReplayCooldownMinutes >= 0 && data.antiReplayCooldownMinutes <= 60 &&
+        data.enableDynamicQr is bool &&
+        data.requireIncidentPhoto is bool;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Users Collection
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isManagerOrAbove() &&
+                       request.resource.data.id == userId &&
+                       isValidUser(request.resource.data) &&
+                       // Privilege Escalation Prevention: only super_admin can create super_admin accounts
+                       (request.resource.data.role != 'super_admin' || isSuperAdmin());
+
+      allow update: if isManagerOrAbove() &&
+                       isValidUser(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'createdAt']) &&
+                       // Privilege Escalation Prevention: security_manager cannot promote anyone to super_admin or modify a super_admin
+                       (request.resource.data.role != 'super_admin' || isSuperAdmin()) &&
+                       (resource.data.role != 'super_admin' || isSuperAdmin());
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 2. Guards Collection
+    match /guards/{guardId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isManagerOrAbove() &&
+                       request.resource.data.id == guardId &&
+                       isValidGuard(request.resource.data);
+
+      allow update: if isManagerOrAbove() &&
+                       isValidGuard(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'userId']);
+
+      allow delete: if isManagerOrAbove();
+    }
+
+    match /facilities/{facilityId} {
+      allow read: if isAuthenticated();
+      allow write: if isSupervisorOrAbove();
+    }
+
+    match /baseSchedules/{baseId} {
+      allow read: if isAuthenticated();
+      allow write: if isSupervisorOrAbove();
+    }
+
+    match /guardStays/{stayId} {
+      allow read: if isAuthenticated();
+      allow write: if isSupervisorOrAbove();
+    }
+
+    match /rotationCycles/{cycleId} {
+      allow read: if isAuthenticated();
+      allow write: if isSupervisorOrAbove();
+    }
+
+    // 3. Operational Shifts, Assignments, Routes, Schedules & Points
+    match /shifts/{shiftId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isSupervisorOrAbove() &&
+                       request.resource.data.id == shiftId &&
+                       isValidShift(request.resource.data);
+
+      allow update: if isSupervisorOrAbove() &&
+                       isValidShift(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id']);
+
+      allow delete: if isSupervisorOrAbove();
+    }
+
+    match /shiftAssignments/{assignmentId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isSupervisorOrAbove() &&
+                       request.resource.data.id == assignmentId &&
+                       isValidShiftAssignment(request.resource.data);
+
+      allow update: if isSupervisorOrAbove() &&
+                       isValidShiftAssignment(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'shiftId', 'date']);
+
+      allow delete: if isSupervisorOrAbove();
+    }
+
+    match /patrolRoutes/{routeId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isSupervisorOrAbove() &&
+                       request.resource.data.id == routeId &&
+                       isValidPatrolRoute(request.resource.data);
+
+      allow update: if isSupervisorOrAbove() &&
+                       isValidPatrolRoute(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id']);
+
+      allow delete: if isSupervisorOrAbove();
+    }
+
+    match /patrolSchedules/{scheduleId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isSupervisorOrAbove() &&
+                       request.resource.data.id == scheduleId &&
+                       isValidPatrolSchedule(request.resource.data);
+
+      allow update: if isSupervisorOrAbove() &&
+                       isValidPatrolSchedule(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id']);
+
+      allow delete: if isSupervisorOrAbove();
+    }
+
+    match /patrolPoints/{pointId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isSupervisorOrAbove() &&
+                       request.resource.data.id == pointId &&
+                       isValidPatrolPoint(request.resource.data);
+
+      allow update: if isSupervisorOrAbove() &&
+                       isValidPatrolPoint(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id']);
+
+      allow delete: if isSupervisorOrAbove();
+    }
+
+    // 4. Patrol Logs (IMMUTABLE LOGS)
+    match /patrolLogs/{logId} {
+      allow read: if isAuthenticated();
+
+      // Guards can create their own logs; supervisors and managers can also register logs on behalf of operational units
+      allow create: if isAuthenticated() &&
+                       request.resource.data.id == logId &&
+                       isValidPatrolLog(request.resource.data) &&
+                       (
+                         isGuard() ||
+                         isSupervisorOrAbove() ||
+                         request.auth.uid == request.resource.data.guardId
+                       );
+
+      // Strict Immutability: Patrol logs cannot be modified or deleted by guards or any user
+      allow update, delete: if false;
+    }
+
+    // 5. Incidents Collection
+    match /incidents/{incidentId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       request.resource.data.id == incidentId &&
+                       isValidIncident(request.resource.data) &&
+                       (isGuard() || isSupervisorOrAbove());
+
+      allow update: if isSupervisorOrAbove() &&
+                       isValidIncident(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'guardId', 'createdAt']);
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 6. Alerts Collection
+    match /alerts/{alertId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isSupervisorOrAbove() &&
+                       request.resource.data.id == alertId &&
+                       isValidAlert(request.resource.data);
+
+      allow update: if isSupervisorOrAbove() &&
+                       isValidAlert(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'type', 'createdAt']);
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 7. Audit Logs Collection (IMMUTABLE AUDIT TRAIL)
+    match /auditLogs/{auditId} {
+      // Restricted read: only Super Admin, Security Manager, and Executive leadership
+      allow read: if isSuperAdmin() || isSecurityManager() || isExecutive();
+
+      // Any authenticated actor performing an auditable action can record an audit trail entry
+      allow create: if isAuthenticated() &&
+                       request.resource.data.id == auditId &&
+                       isValidAuditLog(request.resource.data);
+
+      // Strict Immutability: Audit trails cannot be altered or removed
+      allow update, delete: if false;
+    }
+
+    // 8. System Settings Collection
+    match /systemSettings/{settingId} {
+      allow read: if isAuthenticated();
+
+      // Only super_admin can configure campus parameters, tolerance windows, and thresholds
+      allow write: if isSuperAdmin() &&
+                      isValidSystemSettings(request.resource.data);
+    }
+  }
+}
