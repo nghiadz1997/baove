@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { dataService } from '@/lib/services/dataService';
+import { NSG_CAMPUS_CATALOG } from '@/lib/services/campusCatalog';
 import {
   BaseSchedule,
   Facility,
@@ -350,6 +351,19 @@ export default function ShiftsPage() {
     showToast('Đã xác nhận bàn giao ca thành công!');
   };
 
+  const handleQuickSeed7Facilities = () => {
+    NSG_CAMPUS_CATALOG.forEach((c) => {
+      dataService.saveFacility({
+        id: c.facilityId,
+        name: c.facilityName,
+        address: c.address,
+        requiredGuardsPerShift: c.facilityId === 'FAC-CS1' ? 2 : 1,
+        status: 'active',
+      });
+    });
+    showToast('Đã khởi tạo danh sách 7 Cơ sở của Trường!');
+  };
+
   const handleCreateFacility = (e: React.FormEvent) => {
     e.preventDefault();
     if (!facilityForm.name.trim()) return;
@@ -635,12 +649,20 @@ export default function ShiftsPage() {
             <p className="text-xs text-slate-400 max-w-md mx-auto">
               Dữ liệu mẫu đã được xóa sạch. Hãy bấm <strong>+ Thêm Cơ Sở</strong> để tạo cơ sở trực thật (ví dụ: Trụ sở chính 47 Cao Lỗ) và bắt đầu phân công.
             </p>
-            <button
-              onClick={() => setNewFacilityModalOpen(true)}
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
-            >
-              + Tạo Cơ Sở Đầu Tiên
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                onClick={handleQuickSeed7Facilities}
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
+              >
+                + Khởi Tạo Nhanh 7 Cơ Sở Của Trường
+              </button>
+              <button
+                onClick={() => setNewFacilityModalOpen(true)}
+                className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700"
+              >
+                + Tự Nhập Cơ Sở Mới
+              </button>
+            </div>
           </div>
         ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

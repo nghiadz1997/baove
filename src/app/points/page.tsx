@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { dataService } from '@/lib/services/dataService';
-import { PatrolPoint, ChecklistCategory } from '@/types';
+import { NSG_CAMPUS_CATALOG, FLOOR_OPTIONS } from '@/lib/services/campusCatalog';
+import { PatrolPoint, ChecklistCategory, Facility } from '@/types';
 import {
   Navigation,
   Plus,
@@ -23,9 +24,13 @@ import {
 
 export default function PatrolPointsPage() {
   const [points, setPoints] = useState<PatrolPoint[]>([]);
+  const [facilities, setFacilities] = useState<Facility[]>([]);
+  const [areaFilter, setAreaFilter] = useState<string>('all');
   const [selectedPointForQr, setSelectedPointForQr] = useState<PatrolPoint | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPoint, setEditingPoint] = useState<PatrolPoint | null>(null);
+  const [selectedCampusId, setSelectedCampusId] = useState<string>(NSG_CAMPUS_CATALOG[0].facilityId);
+  const [selectedZone, setSelectedZone] = useState<string>(NSG_CAMPUS_CATALOG[0].zones[0]);
 
   // Form states
   const [formData, setFormData] = useState({
@@ -48,18 +53,45 @@ export default function PatrolPointsPage() {
 
   useEffect(() => {
     const unsub = dataService.subscribe<PatrolPoint[]>('patrol_points_v3', setPoints);
+    const unsubFac = dataService.subscribe<Facility[]>('patrol_facilities_v3', setFacilities);
     void dataService.syncPointsFromFirestore();
-    return unsub;
+    return () => {
+      unsub();
+      unsubFac();
+    };
   }, []);
+
+  const campusOptions = React.useMemo(() => {
+    const map = new Map<string, { facilityId: string; facilityName: string; zones: string[] }>();
+    NSG_CAMPUS_CATALOG.forEach((c) => {
+      map.set(c.facilityId, { facilityId: c.facilityId, facilityName: c.facilityName, zones: c.zones });
+    });
+    facilities.forEach((f) => {
+      if (!Array.from(map.values()).some((x) => x.facilityName === f.name)) {
+        map.set(f.id, {
+          facilityId: f.id,
+          facilityName: f.name,
+          zones: ['Cổng chính', 'Khu Giảng đường / Văn phòng', 'Bãi giữ xe', 'Khu Kỹ thuật & PCCC'],
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [facilities]);
+
+  const activeCampusObj = campusOptions.find((c) => c.facilityId === selectedCampusId) || campusOptions[0];
 
   const openAddModal = () => {
     setEditingPoint(null);
+    const defaultCampus = campusOptions[0];
+    const defaultZone = defaultCampus.zones[0] || 'Cổng chính';
+    setSelectedCampusId(defaultCampus.facilityId);
+    setSelectedZone(defaultZone);
     setFormData({
       id: `NSG-PT-${Math.floor(100 + Math.random() * 900)}`,
       name: '',
       description: '',
-      area: 'Trụ sở chính – 47 Cao Lỗ',
-      floor: 'Tầng 1',
+      area: `${defaultCampus.facilityName} • ${defaultZone}`.slice(0, 100),
+      floor: FLOOR_OPTIONS[0],
       latitude: 10.74115,
       longitude: 106.67885,
       allowedRadiusMeters: 30,
@@ -179,21 +211,39 @@ export default function PatrolPointsPage() {
 
       {/* Points Table */}
       <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">
+        <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="text-slate-400">
+            Tổng số điểm tuần tra: <strong className="text-white">{points.length}</strong>
+          </span>
+          <select
+            value={areaFilter}
+            onChange={(e) => setAreaFilter(e.target.value)}
+            className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-white"
+          >
+            <option value="all">Tất cả 7 cơ sở &amp; khu vực</option>
+            {campusOptions.map((c) => (
+              <option key={c.facilityId} value={c.facilityName}>
+                {c.facilityName}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-300">
             <thead className="bg-slate-800/80 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
               <tr>
                 <th className="py-3 px-4">Mã Điểm</th>
-                <th className="py-3 px-4">Tên Điểm & Khu Vực</th>
+                <th className="py-3 px-4">Tên Điểm &amp; Cơ Sở / Khu Vực</th>
                 <th className="py-3 px-4">Tọa Độ GPS</th>
-                <th className="py-3 px-4">Bán Kính & Sai Số</th>
+                <th className="py-3 px-4">Bán Kính &amp; Sai Số</th>
                 <th className="py-3 px-4">Loại Kiểm Tra</th>
                 <th className="py-3 px-4">Trạng Thái</th>
                 <th className="py-3 px-4 text-right">Thao Tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
-              {points.length === 0 ? (
+              {points.filter((p) => areaFilter === 'all' || p.area.includes(areaFilter)).length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-10 px-4 text-center text-slate-400">
                     <p className="text-sm font-semibold text-white mb-1">Chưa có điểm tuần tra nào</p>
@@ -209,7 +259,9 @@ export default function PatrolPointsPage() {
                   </td>
                 </tr>
               ) : (
-                points.map((p) => (
+                points
+                  .filter((p) => areaFilter === 'all' || p.area.includes(areaFilter))
+                  .map((p) => (
                 <tr key={p.id} className="hover:bg-slate-800/40 transition-colors">
                   <td className="py-3 px-4 font-mono font-bold text-emerald-400">
                     {p.id}
@@ -317,13 +369,86 @@ export default function PatrolPointsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Khu vực / Tòa nhà:</label>
+                  <label className="block text-slate-300 font-semibold mb-1">Tầng / Vị trí cụ thể:</label>
+                  <select
+                    value={FLOOR_OPTIONS.includes(formData.floor) ? formData.floor : '__custom'}
+                    onChange={(e) => {
+                      if (e.target.value !== '__custom') {
+                        setFormData({ ...formData, floor: e.target.value });
+                      }
+                    }}
+                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                  >
+                    {FLOOR_OPTIONS.map((fl) => (
+                      <option key={fl} value={fl}>{fl}</option>
+                    ))}
+                    <option value="__custom">Nhập vị trí khác...</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Chọn Cơ sở & Khu vực chi tiết */}
+              <div className="p-3.5 rounded-2xl bg-slate-800/60 border border-slate-700 space-y-3">
+                <div>
+                  <label className="block text-emerald-400 font-semibold mb-1">
+                    Chọn Cơ sở (1 trong 7 cơ sở của Trường):
+                  </label>
+                  <select
+                    value={selectedCampusId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedCampusId(nextId);
+                      const found = campusOptions.find((c) => c.facilityId === nextId);
+                      if (found) {
+                        const firstZone = found.zones[0] || '';
+                        setSelectedZone(firstZone);
+                        setFormData((prev) => ({
+                          ...prev,
+                          area: `${found.facilityName} • ${firstZone}`.slice(0, 100),
+                        }));
+                      }
+                    }}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                  >
+                    {campusOptions.map((c) => (
+                      <option key={c.facilityId} value={c.facilityId}>
+                        {c.facilityName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">
+                    Khu vực / Tòa nhà tại cơ sở:
+                  </label>
+                  <select
+                    value={activeCampusObj.zones.includes(selectedZone) ? selectedZone : '__custom'}
+                    onChange={(e) => {
+                      const z = e.target.value;
+                      if (z !== '__custom') {
+                        setSelectedZone(z);
+                        setFormData((prev) => ({
+                          ...prev,
+                          area: `${activeCampusObj.facilityName} • ${z}`.slice(0, 100),
+                        }));
+                      }
+                    }}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white mb-2"
+                  >
+                    {activeCampusObj.zones.map((z) => (
+                      <option key={z} value={z}>{z}</option>
+                    ))}
+                    <option value="__custom">Nhập tên khu vực tùy chỉnh bên dưới...</option>
+                  </select>
+
                   <input
                     type="text"
+                    maxLength={100}
                     value={formData.area}
                     onChange={(e) => setFormData({ ...formData, area: e.target.value })}
-                    placeholder="Ví dụ: Tòa nhà A, Khu Bãi xe"
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                    placeholder="Tên cơ sở & khu vực hiển thị chi tiết"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
                     required
                   />
                 </div>
