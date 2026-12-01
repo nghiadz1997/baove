@@ -44,8 +44,12 @@ export default function PatrolPointsPage() {
 
   const printAreaRef = useRef<HTMLDivElement>(null);
 
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+
   useEffect(() => {
-    return dataService.subscribe<PatrolPoint[]>('patrol_points_v1', setPoints);
+    const unsub = dataService.subscribe<PatrolPoint[]>('patrol_points_v3', setPoints);
+    void dataService.syncPointsFromFirestore();
+    return unsub;
   }, []);
 
   const openAddModal = () => {
@@ -100,7 +104,7 @@ export default function PatrolPointsPage() {
     }
   };
 
-  const handleSavePoint = (e: React.FormEvent) => {
+  const handleSavePoint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name || !formData.id) {
       alert('Vui lòng nhập đầy đủ Mã điểm và Tên điểm.');
@@ -112,7 +116,12 @@ export default function PatrolPointsPage() {
       qrSecretToken: editingPoint ? editingPoint.qrSecretToken : `sec_${formData.id.toLowerCase()}_${Date.now().toString(36)}`,
     };
 
-    dataService.savePoint(pointToSave);
+    const res = await dataService.savePointAsync(pointToSave);
+    if (!res.ok) {
+      setSyncWarning(res.error || 'Không thể đồng bộ điểm lên Firestore.');
+    } else {
+      setSyncWarning(null);
+    }
     setModalOpen(false);
   };
 
@@ -157,6 +166,16 @@ export default function PatrolPointsPage() {
           <span>Thêm Điểm Tuần Tra Mới</span>
         </button>
       </div>
+
+      {syncWarning && (
+        <div className="p-4 rounded-2xl bg-rose-950/50 border border-rose-800 text-rose-200 text-xs flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+          <div>
+            <strong className="block text-rose-300">Chưa đồng bộ được lên Firestore Cloud:</strong>
+            <span>{syncWarning}</span>
+          </div>
+        </div>
+      )}
 
       {/* Points Table */}
       <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">

@@ -83,7 +83,7 @@ export function VerificationChecklistModal({
   const [incidentTitle, setIncidentTitle] = useState('');
   const [incidentSeverity, setIncidentSeverity] = useState<IncidentSeverity>('medium');
 
-  if (!isOpen || !point) return null;
+  if (!isOpen) return null;
 
   const toggleCheck = (itemId: string) => {
     setChecklistState((prev) => {
@@ -106,6 +106,7 @@ export function VerificationChecklistModal({
   };
 
   const handleSubmit = () => {
+    if (!point) return;
     const checklistResults = defaultItems.map((item) => ({
       itemLabel: item.label,
       isOk: checklistState[item.id] !== false,
@@ -193,11 +194,11 @@ export function VerificationChecklistModal({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-slate-400">Điểm tuần tra:</span>
-                <span className="font-semibold text-white">{point.name}</span>
+                <span className="font-semibold text-white">{point?.name || 'Không xác định'}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-400">Khu vực / Tầng:</span>
-                <span className="text-slate-200">{point.area} • {point.floor || 'Mặt đất'}</span>
+                <span className="text-slate-200">{point ? `${point.area} • ${point.floor || 'Mặt đất'}` : 'N/A'}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-400">Khoảng cách GPS ước tính:</span>
@@ -218,8 +219,8 @@ export function VerificationChecklistModal({
             </div>
           </div>
 
-          {/* Checklist Form (Only when Verified) */}
-          {isVerified && (
+          {/* Checklist Form (Only when Verified and point exists) */}
+          {isVerified && point && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h4 className="font-bold text-white text-xs sm:text-sm flex items-center gap-1.5">

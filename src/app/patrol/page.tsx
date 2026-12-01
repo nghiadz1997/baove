@@ -84,13 +84,14 @@ export default function PatrolPage() {
   useEffect(() => {
     setTodayIso(new Date().toISOString().split('T')[0]);
     setNowMs(Date.now());
-    const unsubPoints = dataService.subscribe<PatrolPoint[]>('patrol_points_v2', setPoints);
-    const unsubRoutes = dataService.subscribe<PatrolRoute[]>('patrol_routes_v2', setRoutes);
-    const unsubLogs = dataService.subscribe<PatrolLog[]>('patrol_logs_v2', setLogs);
-    const unsubAssign = dataService.subscribe<ShiftAssignment[]>('patrol_assignments_v2', setAssignments);
-    const unsubShifts = dataService.subscribe<Shift[]>('patrol_shifts_v2', setShifts);
-    const unsubStays = dataService.subscribe<GuardStayRecord[]>('patrol_stays_v2', setStays);
+    const unsubPoints = dataService.subscribe<PatrolPoint[]>('patrol_points_v3', setPoints);
+    const unsubRoutes = dataService.subscribe<PatrolRoute[]>('patrol_routes_v3', setRoutes);
+    const unsubLogs = dataService.subscribe<PatrolLog[]>('patrol_logs_v3', setLogs);
+    const unsubAssign = dataService.subscribe<ShiftAssignment[]>('patrol_assignments_v3', setAssignments);
+    const unsubShifts = dataService.subscribe<Shift[]>('patrol_shifts_v3', setShifts);
+    const unsubStays = dataService.subscribe<GuardStayRecord[]>('patrol_stays_v3', setStays);
 
+    void dataService.syncPointsFromFirestore();
     requestLocation();
 
     return () => {
@@ -221,21 +222,37 @@ export default function PatrolPage() {
     showToast('Đã hoàn tất bàn giao ca trực!');
   };
 
-  // Xử lý quét mã QR tuần tra (giữ nguyên logic gốc)
+  // Xử lý quét mã QR tuần tra (đồng bộ Firestore nếu cache chưa có điểm)
   const handleScanSuccess = async (qrText: string) => {
     setScannerOpen(false);
+    const cleanQr = (qrText || '').trim();
 
-    const result = dataService.verifyPatrolScan({
-      qrRawData: qrText,
+    let result = dataService.verifyPatrolScan({
+      qrRawData: cleanQr,
       userCoordinates: userCoords,
       guardId: guardProfile?.id || 'BV-001',
       guardName: guardProfile?.fullName || currentUser?.fullName || 'Bảo vệ',
       shiftAssignmentId: myCurrentShift?.id,
     });
 
+    if (!result.success && result.status === 'rejected_invalid_qr') {
+      await dataService.syncPointsFromFirestore();
+      result = dataService.verifyPatrolScan({
+        qrRawData: cleanQr,
+        userCoordinates: userCoords,
+        guardId: guardProfile?.id || 'BV-001',
+        guardName: guardProfile?.fullName || currentUser?.fullName || 'Bảo vệ',
+        shiftAssignmentId: myCurrentShift?.id,
+      });
+    }
+
     setVerificationStatus(result.status);
     setCalculatedDistance(result.distanceMeters);
-    setRejectionMessage(result.message);
+    setRejectionMessage(
+      result.point
+        ? result.message
+        : `${result.message} (Mã đã quét: "${cleanQr}"). Hãy kiểm tra lại xem điểm đã được lưu lên Firestore chưa.`
+    );
     setTargetPoint(result.point || null);
     setVerificationModalOpen(true);
   };

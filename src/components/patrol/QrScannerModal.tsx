@@ -16,6 +16,7 @@ export function QrScannerModal({ isOpen, onClose, onScanSuccess, points }: QrSca
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const handledRef = useRef(false);
   const scannerContainerId = 'qr-reader-viewport';
 
   useEffect(() => {
@@ -24,9 +25,10 @@ export function QrScannerModal({ isOpen, onClose, onScanSuccess, points }: QrSca
       return;
     }
 
+    handledRef.current = false;
     const timer = setTimeout(() => {
       startScanner();
-    }, 300);
+    }, 250);
 
     return () => {
       clearTimeout(timer);
@@ -43,26 +45,31 @@ export function QrScannerModal({ isOpen, onClose, onScanSuccess, points }: QrSca
       scannerRef.current = html5QrCode;
 
       const config = {
-        fps: 10,
-        qrbox: { width: 250, height: 250 },
-        aspectRatio: 1.0,
+        fps: 12,
+        qrbox: (viewW: number, viewH: number) => {
+          const minEdge = Math.min(viewW, viewH);
+          const size = Math.max(180, Math.floor(minEdge * 0.72));
+          return { width: size, height: size };
+        },
       };
 
       await html5QrCode.start(
         { facingMode: 'environment' },
         config,
-        (decodedText) => {
-          stopScanner();
-          onScanSuccess(decodedText);
+        async (decodedText) => {
+          if (handledRef.current) return;
+          handledRef.current = true;
+          await stopScanner();
+          onScanSuccess(decodedText.trim());
         },
-        (errorMessage) => {
-          // ignore common scan frame misses
+        () => {
+          // ignore frame misses
         }
       );
     } catch (err: any) {
       console.warn('Lỗi bật camera:', err);
       setCameraError(
-        'Không thể mở camera thiết bị (có thể do quyền truy cập hoặc cần HTTPS). Bạn có thể chọn điểm tuần tra nhanh bên dưới để thử nghiệm.'
+        'Không thể mở camera thiết bị (cần HTTPS hoặc cấp quyền Camera). Bạn có thể chọn điểm tuần tra trực tiếp bên dưới.'
       );
       setIsScanning(false);
     }

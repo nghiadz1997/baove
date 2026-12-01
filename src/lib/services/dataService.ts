@@ -149,13 +149,15 @@ class DataService {
           const unsubscribeFirestore = onSnapshot(
             q,
             (snapshot) => {
-              if (!snapshot.empty) {
-                const firestoreData: any[] = [];
-                snapshot.forEach((d) => firestoreData.push(d.data()));
+              const firestoreData: any[] = [];
+              snapshot.forEach((d) => firestoreData.push(d.data()));
+              if (firestoreData.length > 0 || !snapshot.metadata.fromCache) {
                 this.setStorageItem(normKey, firestoreData);
               }
             },
-            (err) => {}
+            (err) => {
+              console.warn(`[Firestore] Lỗi đọc ${collectionName}:`, err.code || err.message);
+            }
           );
 
           return () => {
@@ -492,10 +494,27 @@ class DataService {
   }
 
   public getPointByToken(token: string): PatrolPoint | undefined {
-    return this.getPoints().find((p) => p.qrSecretToken === token || p.id === token);
+    const clean = (token || '').trim();
+    return this.getPoints().find((p) => p.qrSecretToken === clean || p.id === clean);
   }
 
-  public savePoint(point: PatrolPoint): void {
+  public async syncPointsFromFirestore(): Promise<PatrolPoint[]> {
+    if (!db) return this.getPoints();
+    try {
+      const snap = await getDocs(collection(db, 'patrolPoints'));
+      const list: PatrolPoint[] = [];
+      snap.forEach((d) => list.push(d.data() as PatrolPoint));
+      if (list.length > 0 || !snap.metadata.fromCache) {
+        this.setStorageItem(STORAGE_KEYS.POINTS, list);
+      }
+      return list;
+    } catch (err: any) {
+      console.warn('[Firestore] Không tải được danh sách điểm:', err?.code || err?.message);
+      return this.getPoints();
+    }
+  }
+
+  public async savePointAsync(point: PatrolPoint): Promise<{ ok: boolean; error?: string }> {
     const list = this.getPoints();
     const idx = list.findIndex((p) => p.id === point.id);
     if (idx >= 0) {
@@ -506,8 +525,25 @@ class DataService {
     this.setStorageItem(STORAGE_KEYS.POINTS, list);
 
     if (db) {
-      setDoc(doc(db, 'patrolPoints', point.id), point, { merge: true }).catch(() => {});
+      try {
+        await setDoc(doc(db, 'patrolPoints', point.id), point, { merge: true });
+        return { ok: true };
+      } catch (err: any) {
+        console.error('[Firestore] Lỗi lưu điểm tuần tra:', err);
+        return {
+          ok: false,
+          error:
+            err?.code === 'permission-denied'
+              ? 'Firestore từ chối quyền ghi (permission-denied). Hãy kiểm tra Firestore Rules trên Firebase Console!'
+              : err?.message || 'Lỗi lưu lên Firestore.',
+        };
+      }
     }
+    return { ok: true };
+  }
+
+  public savePoint(point: PatrolPoint): void {
+    void this.savePointAsync(point);
   }
 
   public deletePoint(pointId: string): void {
