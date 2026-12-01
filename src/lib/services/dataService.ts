@@ -272,6 +272,34 @@ class DataService {
     return this.getGuards().find((g) => g.id === guardId);
   }
 
+  public deleteUser(userId: string): void {
+    const users = this.getUsers().filter((u) => u.id !== userId);
+    this.setStorageItem(STORAGE_KEYS.USERS, users);
+
+    const relatedGuards = this.getGuards().filter((g) => g.userId === userId);
+    if (relatedGuards.length > 0) {
+      const remainingGuards = this.getGuards().filter((g) => g.userId !== userId);
+      this.setStorageItem(STORAGE_KEYS.GUARDS, remainingGuards);
+      if (db) {
+        relatedGuards.forEach((g) => {
+          deleteDoc(doc(db, 'guards', g.id)).catch(() => {});
+        });
+      }
+    }
+
+    if (db) {
+      deleteDoc(doc(db, 'users', userId)).catch(() => {});
+    }
+  }
+
+  public deleteGuard(guardId: string): void {
+    const remaining = this.getGuards().filter((g) => g.id !== guardId);
+    this.setStorageItem(STORAGE_KEYS.GUARDS, remaining);
+    if (db) {
+      deleteDoc(doc(db, 'guards', guardId)).catch(() => {});
+    }
+  }
+
   // --- FACILITIES ---
   public getFacilities(): Facility[] {
     return this.getStorageItem<Facility[]>(STORAGE_KEYS.FACILITIES, SEED_FACILITIES);
